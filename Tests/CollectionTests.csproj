@@ -5,11 +5,12 @@
     <PlatformTarget>x64</PlatformTarget>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <DalamudDir Condition="'$(DalamudDir)' == ''">$(AppData)\XIVLauncher\addon\Hooks\15.0.4.3</DalamudDir>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../Plugin/Models.cs;../Plugin/CollectionStore.cs;../Plugin/DesignLogic.cs;../Plugin/Attachment.cs" />
+    <Compile Include="../Plugin/Models.cs;../Plugin/CollectionStore.cs;../Plugin/DesignLogic.cs;../Plugin/Attachment.cs;../Plugin/DesignLayout.cs" />
     <Reference Include="FFXIVClientStructs;InteropGenerator.Runtime">
       <HintPath>$(DalamudDir)\%(Identity).dll</HintPath>
       <Private>false</Private>

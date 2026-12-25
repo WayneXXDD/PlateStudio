@@ -9,8 +9,8 @@ namespace PlateStudio;
 
 internal sealed unsafe class PlateGame(IGameGui gui, IPlayerState player, IDataManager data) : IDesignHost
 {
-    internal const string DesignWindow = "CharaCardDesignSetting";
     private Func<ushort, byte>? component;
+    public string UnavailableReason { get; private set; } = "";
 
     private static bool Visible(AtkUnitBase* addon) =>
         addon != null && addon->IsReady && addon->IsVisible && addon->RootNode != null;
@@ -27,60 +27,79 @@ internal sealed unsafe class PlateGame(IGameGui gui, IPlayerState player, IDataM
                 return Place(QuickMode.Portrait, portrait, player.ContentId);
         }
 
+        // The shortcut only opens the picker. Check ownership and page state at import time.
         var agent = AgentCharaCard.Instance();
-        if (agent == null || !agent->IsAgentActive() || agent->Data == null) return default;
-        var card = agent->Data;
-        if (card->CanEdit)
-        {
-            var design = gui.GetAddonByName<AtkUnitBase>(DesignWindow);
-            if (Visible(design) && OwnEditor(card, design))
-                return Place(QuickMode.Design, design, player.ContentId) with { Hidden = !DesignPage(design) };
-            return default;
-        }
+        var active = agent != null && agent->IsAgentActive();
+        var card = active ? agent->Data : null;
+        var design = FindDesign(card);
+        if (design != null) return Place(QuickMode.Design, design, player.ContentId);
+        if (card == null) return default;
         if (!Attachment.OtherPlayer(player.ContentId, card->ContentId, card->CanEdit, card->EditAddonId)
             || card->IsNotCreated || !agent->IsAddonShown()) return default;
-        var id = agent->GetAddonId();
-        var manager = RaptureAtkUnitManager.Instance();
-        if (manager == null || id is 0 or > ushort.MaxValue ||
-            AtkUnitManager.MemberFunctionPointers.GetAddonById == null) return default;
-        var view = manager->GetAddonById((ushort)id);
-        return Visible(view) && view->Id == id ? Place(QuickMode.Capture, view, card->ContentId) : default;
+        var view = VisibleById(agent->GetAddonId());
+        return view != null ? Place(QuickMode.Capture, view, card->ContentId) : default;
     }
 
     private static Attachment Place(QuickMode mode, AtkUnitBase* ui, ulong owner) =>
         new(mode, ui->Id, owner, new(ui->X, ui->Y),
             new(ui->RootNode->Width * ui->Scale, ui->RootNode->Height * ui->Scale));
 
-    private bool OwnEditor(AgentCharaCard.Storage* card, AtkUnitBase* addon) =>
-        card->CanEdit && !card->IsNotCreated && card->EditAddonId == addon->Id &&
-        player.ContentId != 0 && (card->ContentId == 0 || card->ContentId == player.ContentId);
-
-    private static bool OnPage(AtkUnitBase* window, uint nodeId)
+    private static AtkUnitBase* VisibleById(uint id)
     {
-        var page = window->GetNodeById(nodeId);
-        return page != null && page->IsVisible();
+        if (id is 0 or > ushort.MaxValue || AtkUnitManager.MemberFunctionPointers.GetAddonById == null)
+            return null;
+        var manager = RaptureAtkUnitManager.Instance();
+        if (manager == null) return null;
+        var ui = manager->GetAddonById((ushort)id);
+        return Visible(ui) && ui->Id == id ? ui : null;
     }
 
-    // CharacterCardDesignSetting.uld: #17 hosts #20 (design) and #79 (other page), #2 is the gallery.
-    private static bool DesignPage(AtkUnitBase* window) =>
-        AtkUnitBase.MemberFunctionPointers.GetNodeById != null && AtkResNode.MemberFunctionPointers.IsVisible != null &&
-        OnPage(window, 17) && OnPage(window, 20) && !OnPage(window, 2) && !OnPage(window, 79);
+    private AtkUnitBase* FindDesign(AgentCharaCard.Storage* card)
+    {
+        var named = gui.GetAddonByName<AtkUnitBase>("CharaCardDesignSetting"u8);
+        if (Visible(named)) return named;
+        if (card == null) return null;
+        if (card->EditAddonId == 0 && !card->CanEdit) return null;
+        var byLayoutName = gui.GetAddonByName<AtkUnitBase>("CharacterCardDesignSetting"u8);
+        if (Visible(byLayoutName)) return byLayoutName;
+        // The same ID slot is used for the menu, profile and portrait editors.
+        // When looking up by ID, require the actual Edit Plate control hierarchy.
+        var edit = VisibleById(card->EditAddonId);
+        return edit != null && DesignLayout.Inspect(edit).IsDesignWindow ? edit : null;
+    }
+
+    private bool Block(string reason)
+    {
+        UnavailableReason = reason;
+        return false;
+    }
 
     private bool Ready(out AtkUnitBase* addon, out AgentCharaCard.Storage* card, out DesignSession session)
     {
         addon = null;
         card = null;
         session = default;
-        if (!player.IsLoaded || gui.GameUiHidden) return false;
+        UnavailableReason = "";
+        if (!player.IsLoaded || gui.GameUiHidden) return Block("請先顯示遊戲介面。");
         var agent = AgentCharaCard.Instance();
-        if (agent == null || !agent->IsAgentActive() || agent->Data == null) return false;
+        if (agent == null || !agent->IsAgentActive() || agent->Data == null)
+            return Block("請先開啟自己的冒險者名片，選擇 Edit Plate Design。");
         card = agent->Data;
-        addon = gui.GetAddonByName<AtkUnitBase>(DesignWindow);
-        if (!Visible(addon) || !OwnEditor(card, addon) || addon->NumBlockingAddons != 0 ||
-            addon->CurrentDropDownOwnerNode != null || Visible(gui.GetAddonByName<AtkUnitBase>("SelectYesno"u8)) ||
-            AtkUnitBase.MemberFunctionPointers.FireCallback == null || AtkUnitBase.MemberFunctionPointers.FireCallbackInt == null ||
-            !DesignPage(addon))
-            return false;
+        addon = FindDesign(card);
+        if (addon == null) return Block("找不到 Edit Plate 視窗。請點名片選單的 Edit Plate Design。");
+        if (!card->CanEdit || card->IsNotCreated || player.ContentId == 0 ||
+            (card->ContentId != 0 && card->ContentId != player.ContentId))
+            return Block("未確認為自己的可編輯名片，已停止匯入。");
+        if (card->EditAddonId != addon->Id || addon->Id == 0)
+            return Block("名片與編輯視窗尚未連結，請重新開啟 Edit Plate。");
+        if (addon->NumBlockingAddons != 0 || addon->CurrentDropDownOwnerNode != null ||
+            Visible(gui.GetAddonByName<AtkUnitBase>("SelectYesno"u8)))
+            return Block("請先關閉遊戲的下拉選單或確認視窗。");
+        if (AtkUnitBase.MemberFunctionPointers.FireCallback == null || AtkUnitBase.MemberFunctionPointers.FireCallbackInt == null)
+            return Block("遊戲版面預覽功能尚未就緒。");
+        var layout = DesignLayout.Inspect(addon);
+        if (!layout.IsDesignWindow) return Block("無法辨識 Edit Plate 的設計欄位，未變更名片。");
+        if (!layout.CanApply) return Block("請關閉圖鑑並切回 Edit Plate 的 Design 頁面。");
         session = new(player.ContentId, addon->Id, (nint)card);
         return true;
     }
@@ -124,8 +143,10 @@ internal sealed unsafe class PlateGame(IGameGui gui, IPlayerState player, IDataM
         if (!Ready(out _, out var card, out session)) return false;
         ref var live = ref card->PlateDesign;
         var ids = live.Decorations;
-        return live.NumDecorations <= ids.Length && DesignSlots.Decode(live.BasePlate, live.TopBorder,
-            live.BottomBorder, ids[..live.NumDecorations], card->InvertPortraitPlacement, component ??= Component, result);
+        if (live.NumDecorations <= ids.Length && DesignSlots.Decode(live.BasePlate, live.TopBorder,
+            live.BottomBorder, ids[..live.NumDecorations], card->InvertPortraitPlacement, component ??= Component, result))
+            return true;
+        return Block("無法讀取目前的名片裝飾，未套用版面。");
     }
 
     public bool Preview(DesignSession expected, int slot, ushort value)

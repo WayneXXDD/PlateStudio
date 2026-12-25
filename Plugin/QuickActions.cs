@@ -47,6 +47,8 @@ internal sealed partial class StudioWindow
         if (mode == QuickMode.Portrait) ok = editor.TryApply(item.Portrait, out note);
         else if (mode == QuickMode.Design && item.Style != null) ok = design.Start(item.Style, out note);
         else return;
+        if (!ok && mode == QuickMode.Design && game.UnavailableReason.Length != 0)
+            log.Debug("Edit Plate preview unavailable: {Reason}", game.UnavailableReason);
         Notice(note, !ok, mode);
     }
 
@@ -61,12 +63,12 @@ internal sealed partial class StudioWindow
     {
         var next = game.Find();
         var switched = !attachment.SameWindow(next);
-        if (switched || attachment.Hidden != next.Hidden)
+        if (switched)
         {
             sessionSerial++;
             feedbackUntil = 0;
             ClearChoices();
-            if (switched && attachment.Mode == QuickMode.Design) design.Reset();
+            if (attachment.Mode == QuickMode.Design) design.Reset();
         }
         attachment = next;
         FinishWork();
@@ -119,7 +121,16 @@ internal sealed partial class StudioWindow
         ImGui.EndDisabled();
         ImGui.PopStyleColor(5);
         ImGui.PopStyleVar(2);
-        if (!pickerOpen && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+        if (!pickerOpen && showResult && feedbackWarning)
+        {
+            ImGui.SetNextWindowPos(ImGui.GetItemRectMin() + new Vector2(0, size.Y + 4));
+            ImGui.BeginTooltip();
+            ImGui.PushTextWrapPos(16 * em);
+            ImGui.TextUnformatted(feedback);
+            ImGui.PopTextWrapPos();
+            ImGui.EndTooltip();
+        }
+        else if (!pickerOpen && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
             ImGui.SetTooltip(showResult ? feedback : Description(mode));
 
         if (clicked && !busy && attachment.SameWindow(game.Find()))

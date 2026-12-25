@@ -41,6 +41,7 @@ internal readonly record struct DesignSession(ulong Player, ushort Window, nint 
 
 internal interface IDesignHost
 {
+    string UnavailableReason => "";
     byte Component(ushort id);
     bool Available(int slot, ushort id);
     bool Read(Span<ushort> result, out DesignSession session);
@@ -73,7 +74,12 @@ internal sealed class DesignEditor(IDesignHost host)
     {
         note = "請開啟自己的 Edit Plate，關閉選單或確認視窗後再試。";
         var before = new ushort[DesignSlots.Count];
-        if (Busy || !host.Read(before, out var session)) return false;
+        if (Busy) return false;
+        if (!host.Read(before, out var session))
+        {
+            if (host.UnavailableReason.Length > 0) note = host.UnavailableReason;
+            return false;
+        }
         if (backup?.Session != session) backup = null;
         var restoring = style == null;
         var goal = new ushort[DesignSlots.Count];

@@ -33,14 +33,11 @@ internal static class Program
         DesignTests.Run();
         var temp = Path.GetFullPath(Path.GetTempPath());
         var root = Path.Combine(temp, "PlateStudio-" + Guid.NewGuid().ToString("N"));
-        try { TestCollection(root); }
+        try { TestCollection(Path.Combine(root, "Library")); }
         finally
         {
-            if (Directory.Exists(root) && Path.GetFullPath(root).StartsWith(temp, StringComparison.OrdinalIgnoreCase))
-            {
-                foreach (var file in Directory.EnumerateFiles(root)) File.Delete(file);
-                Directory.Delete(root, false);
-            }
+            if (Directory.Exists(root) && Path.GetDirectoryName(root) == Path.TrimEndingDirectorySeparator(temp))
+                Directory.Delete(root, true);
         }
         Console.WriteLine($"PASS {checks} checks, including 144 full data round trips.");
     }
@@ -135,6 +132,7 @@ internal static class Program
         store.SaveThumbnail(first.Id,png);
         Require(File.ReadAllBytes(store.ImagePath(first.Id)).SequenceEqual(png), "preserve thumbnail");
         Throws<IOException>(()=>store.SaveThumbnail(first.Id,png), "no overwrite PNG");
+        TestItemActions(store, first, png);
         json["Portrait"]!["Data"]!.AsObject().Remove("Expression");
         foreach (var input in new[] { "{}", "null", "{", "", new string('x', 66000), json.ToJsonString(),
             encoded.Replace("CameraZoom","Unknown"), encoded.Replace(first.Id.ToString(), Guid.NewGuid().ToString()),
@@ -148,5 +146,61 @@ internal static class Program
         File.WriteAllText(path, encoded);
         Require(!Directory.EnumerateFiles(root,"*.tmp").Any(), "atomic write cleanup");
         Require(store.ReadAll().Items.Count == 144, "directory complete");
+    }
+
+    private static void TestItemActions(CollectionStore store, Entry first, byte[] png)
+    {
+        var library = store.DirectoryPath;
+        var trash = Path.GetFullPath(Path.Combine(library, "..", "Trash"));
+        var path = Path.Combine(library, $"{first.Id:N}.json");
+        var before = File.ReadAllBytes(path);
+        var archived = first with
+        {
+            Id = Guid.NewGuid(), Created = first.Created.AddDays(-1), Archived = true,
+            Title = new string('A', 92) + "🐳aa",
+            Style = new PlateStyle(3, 4, 5, [10, 11], true)
+        };
+        store.Save(archived, false);
+        store.SaveThumbnail(archived.Id, png);
+        var copy = store.Duplicate(archived);
+        Require(copy.Id != archived.Id && copy.Created > archived.Created && !copy.Archived, "new active copy");
+        Require(copy.Title == new string('A', 92) + " 副本" && copy.IsValid(), "preserve Unicode title boundary");
+        Require(copy.Portrait == archived.Portrait && copy.Style is { Decorations: [10, 11] } copyStyle &&
+            archived.Style is { } originalStyle && copyStyle.Decorations != originalStyle.Decorations,
+            "duplicate independent settings");
+        var copyPath = Path.Combine(library, $"{copy.Id:N}.json");
+        Require(File.ReadAllText(copyPath) == CollectionStore.ToJson(copy), "duplicate persists");
+        Require(File.ReadAllBytes(store.ImagePath(copy.Id)).SequenceEqual(png), "duplicate thumbnail");
+        var previous = Path.Combine(trash, $"{copy.Id:N}.json");
+        Directory.CreateDirectory(trash);
+        File.WriteAllText(previous, "keep");
+        Throws<IOException>(() => store.Delete(copy), "never overwrite trash");
+        Require(File.ReadAllText(previous) == "keep" && File.Exists(copyPath) &&
+            File.ReadAllBytes(store.ImagePath(copy.Id)).SequenceEqual(png), "failed move restores thumbnail");
+        File.Delete(previous);
+        store.Delete(copy);
+        Require(!File.Exists(copyPath) && !File.Exists(store.ImagePath(copy.Id)), "remove both files from library");
+        Require(File.ReadAllText(previous) == CollectionStore.ToJson(copy) &&
+            File.ReadAllBytes(Path.ChangeExtension(previous, ".png")).SequenceEqual(png), "trash is recoverable");
+        Throws<FileNotFoundException>(() => store.Duplicate(copy), "cannot duplicate deleted entry");
+        Throws<FileNotFoundException>(() => store.Delete(copy), "cannot delete twice");
+        Require(store.ReadAll().Items.Single(x => x.Id == archived.Id).Archived, "source stays archived");
+        store.Delete(archived);
+        var plain = first with { Id = Guid.NewGuid(), Title = "肖像", Style = null };
+        store.Save(plain, false);
+        var noImage = store.Duplicate(plain);
+        Require(noImage.Style == null && noImage.Title == "肖像 副本" &&
+            !File.Exists(store.ImagePath(noImage.Id)), "portrait only, no image");
+        store.Delete(noImage);
+        File.WriteAllBytes(store.ImagePath(plain.Id), [1, 2, 3]);
+        var count = Directory.EnumerateFiles(library).Count();
+        Throws<InvalidDataException>(() => store.Duplicate(plain), "corrupted thumbnail");
+        Require(Directory.EnumerateFiles(library).Count() == count, "no partial duplicate");
+        var renamed = plain with { Title = "edited" };
+        store.Save(renamed, true);
+        Throws<InvalidDataException>(() => store.Delete(plain), "do not delete an externally changed entry");
+        store.Delete(renamed);
+        Require(File.ReadAllBytes(path).SequenceEqual(before) &&
+            File.ReadAllBytes(store.ImagePath(first.Id)).SequenceEqual(png), "unrelated files unchanged");
     }
 }

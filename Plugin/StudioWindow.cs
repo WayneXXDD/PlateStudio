@@ -32,6 +32,8 @@ internal sealed partial class StudioWindow : Window, IDisposable
     private string draft = "";
     private string rename = "";
     private string stamp = "";
+    private Entry? menuTarget;
+    private string menuName = "";
 
     public StudioWindow(CollectionStore store, PortraitEditor editor, IDataManager data, IPluginLog log,
         ITextureProvider textures, ITextureReadbackProvider readback, PlateGame game)
@@ -158,6 +160,7 @@ internal sealed partial class StudioWindow : Window, IDisposable
 
     private void Update(Entry changed)
     {
+        if (pending != null || design.Busy) return;
         if (!changed.IsValid())
         {
             Notice("請輸入 1 至 96 字的收藏名稱。", true);
@@ -178,6 +181,42 @@ internal sealed partial class StudioWindow : Window, IDisposable
         });
     }
 
+    private void Duplicate(Entry item)
+    {
+        pending = Task.Run<Action>(() =>
+        {
+            var copy = store.Duplicate(item);
+            return () =>
+            {
+                entries.Insert(0, copy);
+                search = "";
+                archived = false;
+                Filter(copy.Id);
+                Notice("已建立副本，原收藏保留。");
+            };
+        });
+    }
+
+    private void Delete(Entry item)
+    {
+        pending = Task.Run<Action>(() =>
+        {
+            store.Delete(item);
+            return () =>
+            {
+                entries.Remove(item);
+                Filter(null);
+                Notice("已將收藏和相關縮圖移至 Trash。");
+            };
+        });
+    }
+
+    private void CopySettings(Entry item)
+    {
+        ImGui.SetClipboardText(CollectionStore.ToJson(item));
+        Notice("已複製這份收藏的設定，不含縮圖。");
+    }
+
     private void Filter(Guid? preferred)
     {
         choices.Clear();
@@ -191,6 +230,7 @@ internal sealed partial class StudioWindow : Window, IDisposable
 
     private void Select(Entry? item)
     {
+        menuTarget = null;
         current = item;
         rename = item?.Title ?? "";
         stamp = item?.Created.ToLocalTime().ToString("yyyy/MM/dd  HH:mm:ss") ?? "";
@@ -228,7 +268,7 @@ internal sealed partial class StudioWindow : Window, IDisposable
 
     private void DrawList()
     {
-        ImGui.BeginDisabled(pending != null);
+        ImGui.BeginDisabled(pending != null || design.Busy);
         if (ImGui.Checkbox("封存區", ref archived)) Filter(null);
         ImGui.SameLine();
         if (ImGui.SmallButton("重讀")) Reload();
@@ -236,29 +276,109 @@ internal sealed partial class StudioWindow : Window, IDisposable
         if (ImGui.InputTextWithHint("##search", "搜尋名稱", ref search, 384)) Filter(current?.Id);
         ImGui.EndDisabled();
         ImGui.Separator();
+        Entry? clicked = null;
         if (ImGui.BeginChild("##items", new Vector2(0, -ImGui.GetFrameHeightWithSpacing()), false))
         {
             if (visible.Count == 0) ImGui.TextDisabled(archived ? "沒有封存項目" : "沒有符合的收藏");
+            ImGui.BeginDisabled(pending != null || design.Busy);
             for (var i = 0; i < visible.Count; i++)
             {
                 var (item, caption) = visible[i];
                 ImGui.PushID(i);
                 if (ImGui.Selectable(caption, current?.Id == item.Id)) Select(item);
-                if (ImGui.IsItemHovered())
+                if (ImGui.IsItemClicked(ImGuiMouseButton.Right)) clicked = item;
+                else if (ImGui.IsItemHovered())
                 {
                     ImGui.BeginTooltip();
                     ImGui.TextUnformatted(item.Title);
+                    ImGui.TextDisabled("右鍵匯入或管理收藏");
                     ImGui.EndTooltip();
                 }
                 ImGui.PopID();
             }
+            ImGui.EndDisabled();
         }
         ImGui.EndChild();
+        DrawEntryMenu(clicked);
         if (ImGui.SmallButton("複製資料夾路徑"))
         {
             ImGui.SetClipboardText(store.DirectoryPath);
             Notice("已複製收藏路徑。首次保存後就會建立這個資料夾。");
         }
+    }
+
+    private void DrawEntryMenu(Entry? clicked)
+    {
+        // Keep all popups in the same ID scope, independent of filtered row indices.
+        if (pending != null || design.Busy) return;
+        if (clicked != null)
+        {
+            if (current?.Id != clicked.Id) Select(clicked);
+            menuTarget = clicked;
+            ImGui.OpenPopup("##entryMenu");
+        }
+        if (menuTarget is not { } item) return;
+
+        const string renamePopup = "重新命名收藏";
+        const string deletePopup = "刪除收藏";
+        const ImGuiWindowFlags flags = ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoSavedSettings;
+        if (ImGui.BeginPopup("##entryMenu"))
+        {
+            string? next = null;
+            if (ImGui.MenuItem(Title(QuickMode.Portrait))) Import(QuickMode.Portrait, item);
+            ImGui.BeginDisabled(item.Style == null);
+            if (ImGui.MenuItem(Title(QuickMode.Design))) Import(QuickMode.Design, item);
+            ImGui.EndDisabled();
+            ImGui.Separator();
+            if (ImGui.MenuItem("重新命名…"))
+            {
+                menuName = item.Title;
+                next = renamePopup;
+            }
+            if (ImGui.MenuItem("複製為新收藏")) Duplicate(item);
+            if (ImGui.MenuItem("複製設定 JSON")) CopySettings(item);
+            ImGui.Separator();
+            if (ImGui.MenuItem(item.Archived ? "移回收藏" : "移至封存")) Update(item with { Archived = !item.Archived });
+            if (ImGui.MenuItem("刪除…")) next = deletePopup;
+            ImGui.EndPopup();
+            if (next != null) ImGui.OpenPopup(next);
+        }
+
+        var width = 20 * ImGui.GetTextLineHeight();
+        if (ImGui.BeginPopupModal(renamePopup, flags))
+        {
+            if (ImGui.IsWindowAppearing()) ImGui.SetKeyboardFocusHere();
+            ImGui.SetNextItemWidth(width);
+            var enter = ImGui.InputText("##newName", ref menuName, 384,
+                ImGuiInputTextFlags.AutoSelectAll | ImGuiInputTextFlags.EnterReturnsTrue);
+            var valid = menuName.AsSpan().Trim().Length is > 0 and <= Entry.MaxTitleLength;
+            if (!valid) ImGui.TextColored(Amber, "請輸入 1 至 96 字的收藏名稱。");
+            ImGui.BeginDisabled(!valid);
+            if ((ImGui.Button("儲存") || enter) && valid)
+            {
+                var title = menuName.Trim();
+                if (title != item.Title) Update(item with { Title = title });
+                ImGui.CloseCurrentPopup();
+            }
+            ImGui.EndDisabled();
+            ImGui.SameLine();
+            if (ImGui.Button("取消") || ImGui.IsKeyPressed(ImGuiKey.Escape)) ImGui.CloseCurrentPopup();
+            ImGui.EndPopup();
+        }
+        else if (ImGui.BeginPopupModal(deletePopup, flags))
+        {
+            ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + width);
+            ImGui.TextUnformatted(item.Title);
+            ImGui.TextUnformatted("要刪除這份收藏嗎？設定和縮圖會移至 Trash。");
+            ImGui.PopTextWrapPos();
+            var cancel = ImGui.Button("取消") || ImGui.IsKeyPressed(ImGuiKey.Escape);
+            ImGui.SameLine();
+            var confirm = ImGui.Button("確認刪除");
+            if (confirm && !cancel) Delete(item);
+            if (confirm || cancel) ImGui.CloseCurrentPopup();
+            ImGui.EndPopup();
+        }
+        else if (!ImGui.IsPopupOpen("##entryMenu")) menuTarget = null;
     }
 
     private void DrawDetail(float em)
@@ -307,7 +427,7 @@ internal sealed partial class StudioWindow : Window, IDisposable
                 if (ImGui.BeginTabItem("管理"))
                 {
                     ImGui.Spacing();
-                    ImGui.BeginDisabled(pending != null);
+                    ImGui.BeginDisabled(pending != null || design.Busy);
                     ImGui.SetNextItemWidth(-1);
                     ImGui.InputTextWithHint("##rename", "收藏名稱", ref rename, 384);
                     if (ImGui.Button("重新命名")) Update(item with { Title = rename.Trim() });
@@ -315,11 +435,7 @@ internal sealed partial class StudioWindow : Window, IDisposable
                     if (ImGui.Button(archived ? "移回收藏" : "移至封存")) Update(item with { Archived = !archived });
                     ImGui.EndDisabled();
                     ImGui.Spacing();
-                    if (ImGui.Button("複製設定 JSON"))
-                    {
-                        ImGui.SetClipboardText(CollectionStore.ToJson(item));
-                        Notice("已複製這份收藏的設定，不含縮圖。");
-                    }
+                    if (ImGui.Button("複製設定 JSON")) CopySettings(item);
                     ImGui.EndTabItem();
                 }
                 ImGui.EndTabBar();

@@ -1,4 +1,5 @@
 using System.Numerics;
+using FFXIVClientStructs.FFXIV.Component.GUI;
 
 namespace PlateStudio;
 
@@ -13,6 +14,7 @@ internal static class DesignTests
 
     private sealed class Client : IDesignHost
     {
+        public string UnavailableReason => Closed ? "模擬頁面未就緒" : "";
         public DesignSession Session = new(17, 28, 39);
         public readonly ushort[] State = [2, 1, 1, 11, 1, 27, 38, 41, 0];
         public int Blocked;
@@ -40,6 +42,42 @@ internal static class DesignTests
         }
     }
 
+    private static unsafe void CheckDesignWindow()
+    {
+        AtkUnitBase window = default;
+        Check(DesignLayout.Inspect(&window) == default, "empty window");
+        var nodes = stackalloc AtkResNode[6];
+        var list = stackalloc AtkResNode*[6];
+        ReadOnlySpan<uint> ids = [2, 17, 20, 28, 70, 79];
+        for (int i = 0; i < ids.Length; i++)
+        {
+            nodes[i] = default;
+            nodes[i].NodeId = ids[i];
+            nodes[i].NodeFlags = NodeFlags.Visible;
+            nodes[i].Color.A = 255;
+            list[i] = &nodes[i];
+        }
+        nodes[0].NodeFlags = nodes[5].NodeFlags = 0;
+        nodes[2].ParentNode = nodes[5].ParentNode = &nodes[1];
+        nodes[3].ParentNode = nodes[4].ParentNode = &nodes[2];
+        window.UldManager.NodeList = list;
+        window.UldManager.NodeListCount = 6;
+        Check(DesignLayout.Inspect(&window) == new DesignLayout(true, true), "Edit Plate controls");
+        for (int i = 0; i < ids.Length; i++)
+        {
+            nodes[i].NodeFlags ^= NodeFlags.Visible;
+            Check(DesignLayout.Inspect(&window) == new DesignLayout(true, false), "page transition keeps shortcut only");
+            nodes[i].NodeFlags ^= NodeFlags.Visible;
+        }
+        nodes[5].NodeFlags = NodeFlags.Visible;
+        nodes[5].Color.A = 0;
+        Check(DesignLayout.Inspect(&window).CanApply, "fully faded sibling page");
+        nodes[4].ParentNode = &nodes[1];
+        Check(!DesignLayout.Inspect(&window).IsDesignWindow, "unrelated menu with reused IDs");
+        list[4] = null;
+        Check(!DesignLayout.Inspect(&window).IsDesignWindow, "incomplete controls");
+    }
+
     private static bool Finish(DesignEditor editor, Client client)
     {
         for (int tick = 0; tick < 15; tick++)
@@ -58,7 +96,11 @@ internal static class DesignTests
 
     public static void Run()
     {
+        CheckDesignWindow();
         var style = new PlateStyle(133, 92, 0, [5, 172, 706, 353], true);
+        var unavailable = new Client { Closed = true };
+        Check(!new DesignEditor(unavailable).Start(style, out var reason) &&
+            reason == unavailable.UnavailableReason && unavailable.Calls == 0, "specific import error, no callback");
         ushort[] target = [133, 92, 0, 172, 5, 0, 706, 353, 1];
         var values = new ushort[DesignSlots.Count];
         var catalogue = new Client();
@@ -121,7 +163,10 @@ internal static class DesignTests
         var example = new Attachment(QuickMode.Capture, 3, 5, new(287,195), new(1110,630));
         Check(example.TryPosition(new(1570,876), new(112,34), 8, out var p) && p == new Vector2(1405,195), "right above corner");
         Check(!example.SameWindow(example with { Owner = 7 }), "distinct card");
-        Check(!(example with {Hidden=true}).TryPosition(new(1570,876), new(112,34), 8, out _), "no wrong page");
+        var design = new Attachment(QuickMode.Design, 3, 5, new(1295,106), new(610,894));
+        Check(design.TryPosition(new(2368,1196), new(112,34), 8, out var editButton) &&
+              editButton == new Vector2(1913,106), "Edit Plate shortcut outside right edge");
+        Check(!default(Attachment).TryPosition(new(1570,876), new(112,34), 8, out _), "no editor");
         Check(!example.TryPosition(new(95,70), new(112,34), 8, out _), "no space");
         foreach(var scale in new[]{.8f,1f,1.5f,2f})
         foreach(var size in new Vector2[]{new(740,420),new(716,610),new(412,610)})

@@ -4,8 +4,7 @@ namespace PlateStudio;
 
 internal enum QuickMode { None, Capture, Portrait, Design }
 
-internal readonly record struct Attachment(QuickMode Mode, ushort Window, ulong Owner, Vector2 Position, Vector2 Size,
-    bool Hidden = false)
+internal readonly record struct Attachment(QuickMode Mode, ushort Window, ulong Owner, Vector2 Position, Vector2 Size)
 {
     public static bool OtherPlayer(ulong me, ulong owner, bool editable, uint subwindow) =>
         me != 0 && owner != 0 && owner != me && !editable && subwindow == 0;
@@ -16,7 +15,7 @@ internal readonly record struct Attachment(QuickMode Mode, ushort Window, ulong 
     public bool TryPosition(Vector2 bounds, Vector2 button, float gap, out Vector2 point)
     {
         point = default;
-        if (Hidden || Mode == QuickMode.None || Size.X <= 0 || Size.Y <= 0 ||
+        if (Mode == QuickMode.None || Size.X <= 0 || Size.Y <= 0 ||
             !float.IsFinite(Size.X) || !float.IsFinite(Size.Y)) return false;
         var end = Position + Size;
         var max = bounds - button - new Vector2(gap);
