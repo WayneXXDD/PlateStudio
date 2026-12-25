@@ -11,9 +11,15 @@ if (!$DalamudDir) {
     $apiCommit = 'def51a4c46309bc091803ca4b83df5154387699c'
     $tempDir = Join-Path $env:RUNNER_TEMP 'host-sdk'
     $sdkZip = "$tempDir.zip"
-    Invoke-WebRequest -Uri "https://raw.githubusercontent.com/goatcorp/dalamud-distrib/$apiCommit/latest.zip" -OutFile $sdkZip -MaximumRetryCount 2
+    $sdkBlob = '38d38297306beb8ea79d7ec0d1a7371e376374bb'
+    try {
+        Invoke-WebRequest -Uri "https://raw.githubusercontent.com/goatcorp/dalamud-distrib/$apiCommit/latest.zip" -OutFile $sdkZip -TimeoutSec 75 -MaximumRetryCount 1 -RetryIntervalSec 8
+    } catch {
+        Write-Output 'SDK CDN unavailable. Fetching the same pinned blob via GitHub API.'
+        Invoke-WebRequest -Uri "https://api.github.com/repos/goatcorp/dalamud-distrib/git/blobs/$sdkBlob" -Headers @{Accept='application/vnd.github.raw+json'} -OutFile $sdkZip -TimeoutSec 75 -MaximumRetryCount 2 -RetryIntervalSec 10
+    }
     $sourceHash = git hash-object --no-filters -- $sdkZip
-    if ($LASTEXITCODE -ne 0 -or $sourceHash -cne '38d38297306beb8ea79d7ec0d1a7371e376374bb') { throw 'Unexpected SDK archive.' }
+    if ($LASTEXITCODE -ne 0 -or $sourceHash -cne $sdkBlob) { throw 'Unexpected SDK archive.' }
     Expand-Archive -LiteralPath $sdkZip -DestinationPath $tempDir
     $DalamudDir = $tempDir
 }
