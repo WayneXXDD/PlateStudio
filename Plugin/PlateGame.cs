@@ -87,11 +87,10 @@ internal sealed unsafe class PlateGame(IGameGui gui, IPlayerState player, IDataM
         card = agent->Data;
         addon = FindDesign(card);
         if (addon == null) return Block("找不到 Edit Plate 視窗。請點名片選單的 Edit Plate Design。");
-        if (!card->CanEdit || card->IsNotCreated || player.ContentId == 0 ||
-            (card->ContentId != 0 && card->ContentId != player.ContentId))
+        if (!DesignLayout.CanEdit(player.ContentId, card))
             return Block("未確認為自己的可編輯名片，已停止匯入。");
-        if (card->EditAddonId != addon->Id || addon->Id == 0)
-            return Block("名片與編輯視窗尚未連結，請重新開啟 Edit Plate。");
+        if (addon->Id == 0 || VisibleById(addon->Id) != addon)
+            return Block("目前的 Edit Plate 視窗尚未就緒，請稍後再試。");
         if (addon->NumBlockingAddons != 0 || addon->CurrentDropDownOwnerNode != null ||
             Visible(gui.GetAddonByName<AtkUnitBase>("SelectYesno"u8)))
             return Block("請先關閉遊戲的下拉選單或確認視窗。");
@@ -100,7 +99,7 @@ internal sealed unsafe class PlateGame(IGameGui gui, IPlayerState player, IDataM
         var layout = DesignLayout.Inspect(addon);
         if (!layout.IsDesignWindow) return Block("無法辨識 Edit Plate 的設計欄位，未變更名片。");
         if (!layout.CanApply) return Block("請關閉圖鑑並切回 Edit Plate 的 Design 頁面。");
-        session = new(player.ContentId, addon->Id, (nint)card);
+        session = new(player.ContentId, addon->Id, (nint)card, (nint)addon);
         return true;
     }
 

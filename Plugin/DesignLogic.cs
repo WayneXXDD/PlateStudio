@@ -37,7 +37,7 @@ internal static class DesignSlots
             style.InvertPortraitPlacement, component, values);
 }
 
-internal readonly record struct DesignSession(ulong Player, ushort Window, nint Storage);
+internal readonly record struct DesignSession(ulong Player, ushort Window, nint Storage, nint Editor);
 
 internal interface IDesignHost
 {

@@ -1,3 +1,4 @@
+using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 
 namespace PlateStudio;
@@ -6,6 +7,12 @@ namespace PlateStudio;
 // #20 owns the Base Plate and Accent rows. #2 is the separate gallery.
 internal readonly record struct DesignLayout(bool IsDesignWindow, bool CanApply)
 {
+    // EditAddonId is shared with the card menu, portrait editor and profile editor.
+    // Verify the current design window independently of that lookup hint.
+    public static unsafe bool CanEdit(ulong player, AgentCharaCard.Storage* card) =>
+        player != 0 && card != null && card->CanEdit && !card->IsNotCreated &&
+        (card->ContentId == 0 || card->ContentId == player);
+
     public static unsafe DesignLayout Inspect(AtkUnitBase* window)
     {
         if (window == null || window->UldManager.NodeList == null) return default;

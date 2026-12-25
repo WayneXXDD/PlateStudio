@@ -73,7 +73,11 @@ internal sealed partial class StudioWindow
         attachment = next;
         FinishWork();
         var now = Environment.TickCount64;
-        if (design.Busy && design.Advance(now, out var alert) is { } message) Notice(message, alert, QuickMode.Design);
+        if (design.Busy && design.Advance(now, out var alert) is { } message)
+        {
+            log.Debug("Edit Plate preview: {Result} {Reason}", message, game.UnavailableReason);
+            Notice(message, alert, QuickMode.Design);
+        }
         var mode = attachment.Mode;
         if (mode == QuickMode.None) return;
         var viewport = ImGui.GetMainViewport();

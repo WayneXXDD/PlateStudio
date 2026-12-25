@@ -1,4 +1,5 @@
 using System.Numerics;
+using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 
 namespace PlateStudio;
@@ -15,7 +16,7 @@ internal static class DesignTests
     private sealed class Client : IDesignHost
     {
         public string UnavailableReason => Closed ? "模擬頁面未就緒" : "";
-        public DesignSession Session = new(17, 28, 39);
+        public DesignSession Session = new(17, 28, 39, 41);
         public readonly ushort[] State = [2, 1, 1, 11, 1, 27, 38, 41, 0];
         public int Blocked;
         public int Calls;
@@ -44,6 +45,21 @@ internal static class DesignTests
 
     private static unsafe void CheckDesignWindow()
     {
+        AgentCharaCard.Storage card = default;
+        card.CanEdit = true;
+        card.ContentId = 17;
+        foreach (uint hint in new uint[] { 0, 28, 99, 0x1001C })
+        {
+            card.EditAddonId = hint;
+            Check(DesignLayout.CanEdit(17, &card), "shared edit ID does not determine ownership");
+            Check(!DesignLayout.CanEdit(18, &card), "other player's card");
+        }
+        Check(!DesignLayout.CanEdit(0, &card) && !DesignLayout.CanEdit(17, null), "missing identity");
+        card.IsNotCreated = true;
+        Check(!DesignLayout.CanEdit(17, &card), "uninitialized card");
+        card.IsNotCreated = false;
+        card.CanEdit = false;
+        Check(!DesignLayout.CanEdit(17, &card), "read-only card");
         AtkUnitBase window = default;
         Check(DesignLayout.Inspect(&window) == default, "empty window");
         var nodes = stackalloc AtkResNode[6];
@@ -127,7 +143,7 @@ internal static class DesignTests
             Check(!Finish(editor, client) && client.State.SequenceEqual(original) && !editor.CanUndo, "exact restoration");
         }
 
-        foreach (var mode in new[] { "decline", "delay", "timeout", "manual", "switch", "close", "hide", "same" })
+        foreach (var mode in new[] { "decline", "delay", "timeout", "manual", "switch", "close", "hide", "same", "reused" })
         {
             var client = new Client { Hold = true, Reject = mode == "decline" };
             var editor = new DesignEditor(client);
@@ -145,15 +161,16 @@ internal static class DesignTests
                 continue;
             }
             if (mode == "manual") client.State[4] = 3;
-            if (mode == "switch") client.Session = new(18, 28, 39);
-            if (mode == "same") client.Session = new(17, 28, 40);
+            if (mode == "switch") client.Session = client.Session with { Player = 18 };
+            if (mode == "same") client.Session = client.Session with { Storage = 40 };
+            if (mode == "reused") client.Session = client.Session with { Editor = 42 };
             if (mode == "hide") client.Closed = true;
             if (mode == "close") editor.Reset();
             result = editor.Advance(601, out alert);
             Check(!editor.Busy && client.Calls == 1, "interruption stops further choices");
             if (mode == "close") Check(result == null && !editor.CanUndo, "reset");
             else Check(result != null && alert, "interrupt notification");
-            if (mode is "switch" or "same") Check(!editor.CanUndo, "undo limited to originating editor");
+            if (mode is "switch" or "same" or "reused") Check(!editor.CanUndo, "undo limited to originating editor");
             if (mode == "hide") Check(editor.CanUndo, "dialog preserves undo");
             Check(editor.Advance(700, out _) == null, "one-shot completion");
         }
