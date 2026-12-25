@@ -9,7 +9,7 @@
     <DalamudDir Condition="'$(DalamudDir)' == ''">$(AppData)\XIVLauncher\addon\Hooks\15.0.4.3</DalamudDir>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../Plugin/Models.cs;../Plugin/CollectionStore.cs" />
+    <Compile Include="../Plugin/Models.cs;../Plugin/CollectionStore.cs;../Plugin/DesignLogic.cs;../Plugin/Attachment.cs" />
     <Reference Include="FFXIVClientStructs;InteropGenerator.Runtime">
       <HintPath>$(DalamudDir)\%(Identity).dll</HintPath>
       <Private>false</Private>

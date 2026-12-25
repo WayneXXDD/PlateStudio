@@ -23,6 +23,15 @@ internal sealed class Labels(IDataManager data)
         return $"ID {id}";
     }
 
+    public string Summary(Entry entry, QuickMode mode)
+    {
+        if (mode == QuickMode.Design && entry.Style is { } card)
+            return "底版  " + Row(card.BasePlate, () => data.GetExcelSheet<CharaCardBase>()
+                .GetRowOrDefault(card.BasePlate)?.Name.ExtractText());
+        var id = entry.Portrait.Data.BannerBg;
+        return "背景  " + Row(id, () => data.GetExcelSheet<BannerBg>().GetRowOrDefault(id)?.Name.ExtractText());
+    }
+
     public void Select(Entry? entry)
     {
         Portrait.Clear();
@@ -38,11 +47,25 @@ internal sealed class Labels(IDataManager data)
         Portrait.Add(("鏡頭", $"縮放 {p.CameraZoom}    旋轉 {p.ImageRotation}°"));
         Portrait.Add(("照明", $"直射 {p.DirectionalLightingBrightness}    環境 {p.AmbientLightingBrightness}"));
         if (entry.Style is not { } card) return;
-        Plate.Add(("底版", Row(card.BasePlate, () => data.GetExcelSheet<CharaCardBase>().GetRowOrDefault(card.BasePlate)?.Name.ExtractText())));
-        Plate.Add(("上邊框", Row(card.TopBorder, () => data.GetExcelSheet<CharaCardHeader>().GetRowOrDefault(card.TopBorder)?.Name.ExtractText())));
-        Plate.Add(("下邊框", Row(card.BottomBorder, () => data.GetExcelSheet<CharaCardHeader>().GetRowOrDefault(card.BottomBorder)?.Name.ExtractText())));
-        Plate.Add(("肖像配置", card.InvertPortraitPlacement ? "左右反轉" : "標準"));
-        foreach (var id in card.Decorations)
-            Plate.Add(($"裝飾 {Plate.Count - 3}", Row(id, () => data.GetExcelSheet<CharaCardDecoration>().GetRowOrDefault(id)?.Name.ExtractText())));
+        Span<ushort> layout = stackalloc ushort[DesignSlots.Count];
+        var sheet = data.GetExcelSheet<CharaCardDecoration>();
+        if (!DesignSlots.Decode(card, id => sheet.GetRowOrDefault(id)?.Component ?? 0, layout))
+        {
+            Plate.Add(("版面", "欄位無法辨識，仍可單獨匯入肖像。"));
+            return;
+        }
+        foreach (var slot in DesignSlots.DisplayOrder)
+        {
+            var id = layout[slot];
+            var text = slot switch
+            {
+                DesignSlots.Flip => id == 1 ? "左右反轉" : "標準",
+                _ when id == 0 => "無",
+                0 => Row(id, () => data.GetExcelSheet<CharaCardBase>().GetRowOrDefault(id)?.Name.ExtractText()),
+                1 or 2 => Row(id, () => data.GetExcelSheet<CharaCardHeader>().GetRowOrDefault(id)?.Name.ExtractText()),
+                _ => Row(id, () => sheet.GetRowOrDefault(id)?.Name.ExtractText())
+            };
+            Plate.Add((DesignSlots.Label(slot), text));
+        }
     }
 }

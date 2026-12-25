@@ -30,6 +30,7 @@ internal static class Program
             return File.Exists(path) ? ctx.LoadFromAssemblyPath(path) : null;
         };
         TestRelease(Path.GetFullPath(args[1]));
+        DesignTests.Run();
         var temp = Path.GetFullPath(Path.GetTempPath());
         var root = Path.Combine(temp, "PlateStudio-" + Guid.NewGuid().ToString("N"));
         try { TestCollection(root); }

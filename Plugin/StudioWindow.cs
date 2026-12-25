@@ -6,7 +6,7 @@ using Dalamud.Plugin.Services;
 
 namespace PlateStudio;
 
-internal sealed class StudioWindow : Window, IDisposable
+internal sealed partial class StudioWindow : Window, IDisposable
 {
     private static readonly Vector4 Aqua = new(0.46f, 0.87f, 0.84f, 1);
     private static readonly Vector4 Amber = new(1, 0.79f, 0.41f, 1);
@@ -34,10 +34,12 @@ internal sealed class StudioWindow : Window, IDisposable
     private string stamp = "";
 
     public StudioWindow(CollectionStore store, PortraitEditor editor, IDataManager data, IPluginLog log,
-        ITextureProvider textures, ITextureReadbackProvider readback)
+        ITextureProvider textures, ITextureReadbackProvider readback, PlateGame game)
         : base("Plate Studio   /   名片收藏###PlateStudio")
     {
         this.store = store;
+        this.game = game;
+        design = new DesignEditor(game);
         this.editor = editor;
         this.log = log;
         this.textures = textures;
@@ -60,7 +62,14 @@ internal sealed class StudioWindow : Window, IDisposable
         image = null;
     }
 
-    private void Notice(string text, bool alert = false) => (status, warning) = (text, alert);
+    private void Notice(string text, bool alert = false, QuickMode source = QuickMode.None)
+    {
+        (status, warning) = (text, alert);
+        if (source == QuickMode.None || attachment.Mode != source) return;
+        feedback = text;
+        feedbackWarning = alert;
+        feedbackUntil = Environment.TickCount64 + (alert ? 4800 : 2300);
+    }
 
     // The background side only handles managed snapshots. Apply its result on the next visible frame.
     private void FinishWork()
@@ -74,7 +83,7 @@ internal sealed class StudioWindow : Window, IDisposable
         }
         catch (Exception ex)
         {
-            Notice("無法完成收藏操作。請檢查資料夾權限與剩餘空間，再重新讀取。", true);
+            Notice("無法完成收藏操作。請檢查資料夾權限與剩餘空間，再重新讀取。", true, attachment.Mode);
             log.Error(ex, "Plate Studio collection operation failed.");
         }
     }
@@ -96,14 +105,15 @@ internal sealed class StudioWindow : Window, IDisposable
         });
     }
 
-    private void Capture()
+    private void Capture(bool quick = false)
     {
+        if (pending != null || design.Busy) return;
         if (!PlateCapture.TryCapture(out var portrait, out var style, out var reason))
         {
-            Notice(reason, true);
+            Notice(reason, true, QuickMode.Capture);
             return;
         }
-        var item = Entry.New(draft, portrait, style);
+        var item = Entry.New(quick ? "" : draft, portrait, style);
         if (!item.IsValid())
         {
             Notice("請使用不超過 96 字、沒有控制字元的名稱。", true);
@@ -111,8 +121,11 @@ internal sealed class StudioWindow : Window, IDisposable
         }
         // Take the texture reference on this same UI frame, before the player can close the card.
         var pixels = saveImage ? Thumbnail.CaptureAsync(readback, stopping.Token) : null;
+        var firstCapture = !loaded;
+        var origin = attachment;
         pending = Task.Run<Action>(async () =>
         {
+            var library = firstCapture ? store.ReadAll().Items : null;
             store.Save(item, false);
             var savedImage = false;
             if (pixels != null && await pixels.ConfigureAwait(false) is { } png)
@@ -129,12 +142,16 @@ internal sealed class StudioWindow : Window, IDisposable
             }
             return () =>
             {
+                if (library != null) entries = library;
+                loaded = true;
                 entries.Insert(0, item);
-                draft = search = "";
+                if (!quick) draft = "";
+                search = "";
                 archived = false;
                 Filter(item.Id);
                 var missing = pixels != null && !savedImage;
-                Notice(missing ? "已保存肖像與版面設定，這次未能保存縮圖。" : "已保存至本機收藏。", missing);
+                Notice(missing ? "已保存肖像與版面設定，這次未能保存縮圖。" : "已保存至本機收藏。",
+                    missing, origin.SameWindow(attachment) ? QuickMode.Capture : QuickMode.None);
             };
         });
     }
@@ -163,6 +180,8 @@ internal sealed class StudioWindow : Window, IDisposable
 
     private void Filter(Guid? preferred)
     {
+        choices.Clear();
+        choicesReady = false;
         visible.Clear();
         foreach (var entry in entries)
             if (entry.Archived == archived && entry.Title.Contains(search, StringComparison.OrdinalIgnoreCase))
@@ -184,9 +203,8 @@ internal sealed class StudioWindow : Window, IDisposable
 
     public override void Draw()
     {
-        FinishWork();
         var em = ImGui.GetTextLineHeight();
-        ImGui.BeginDisabled(pending != null);
+        ImGui.BeginDisabled(pending != null || design.Busy);
         ImGui.SetNextItemWidth(Math.Clamp(ImGui.GetContentRegionAvail().X - 16 * em, 5 * em, 22 * em));
         ImGui.InputTextWithHint("##name", "收藏名稱（留空用時間）", ref draft, 384);
         ImGui.SameLine();
@@ -250,8 +268,8 @@ internal sealed class StudioWindow : Window, IDisposable
             ImGui.Spacing();
             ImGui.TextColored(Aqua, "收藏與套用");
             ImGui.TextWrapped("1. 在遊戲中查看冒險者名片，擷取喜歡的構圖。");
-            ImGui.TextWrapped("2. 在左邊選取收藏，開啟自己的肖像編輯器。");
-            ImGui.TextWrapped("3. 按「套用到預覽」，確認後再用遊戲的儲存鍵。");
+            ImGui.TextWrapped("2. 開啟自己的 Edit Portrait 或 Edit Plate，按旁邊的匯入按鈕。");
+            ImGui.TextWrapped("3. 肖像與版面分開預覽，確認後再用遊戲的儲存鍵。");
             ImGui.Spacing();
             ImGui.TextDisabled("縮圖只保存在你的電腦，可取消勾選。");
             return;
@@ -260,18 +278,21 @@ internal sealed class StudioWindow : Window, IDisposable
         ImGui.TextUnformatted(item.Title);
         ImGui.PopTextWrapPos();
         ImGui.TextDisabled(stamp);
+        var tab = QuickMode.None;
         if (ImGui.BeginChild("##details", new Vector2(0, -ImGui.GetFrameHeightWithSpacing() - em * 2.4f), false))
         {
             if (ImGui.BeginTabBar("##tabs"))
             {
                 if (ImGui.BeginTabItem("肖像"))
                 {
+                    tab = QuickMode.Portrait;
                     DrawImage(em);
                     DrawRows(labels.Portrait, em);
                     ImGui.EndTabItem();
                 }
                 if (ImGui.BeginTabItem("名片版面"))
                 {
+                    tab = QuickMode.Design;
                     DrawRows(labels.Plate, em);
                     ImGui.Spacing();
                     if (labels.Plate.Count > 0 && ImGui.SmallButton("複製版面清單"))
@@ -280,7 +301,7 @@ internal sealed class StudioWindow : Window, IDisposable
                             labels.Plate.Select(v => $"{v.Label}　{v.Text}")));
                         Notice("已複製名片版面清單。");
                     }
-                    ImGui.TextWrapped("請在自己的名片設計中對照上方項目設定底版、邊框與裝飾。");
+                    if (item.Style == null) ImGui.TextDisabled("這筆收藏沒有版面資料。");
                     ImGui.EndTabItem();
                 }
                 if (ImGui.BeginTabItem("管理"))
@@ -306,20 +327,15 @@ internal sealed class StudioWindow : Window, IDisposable
         }
         ImGui.EndChild();
         ImGui.Separator();
-        if (ImGui.Button("套用到預覽"))
-        {
-            var ok = editor.TryApply(item.Portrait, out var note);
-            Notice(note, !ok);
-        }
-        ImGui.SameLine();
-        ImGui.BeginDisabled(!editor.CanUndo);
-        if (ImGui.Button("還原上一步"))
-        {
-            var ok = editor.TryUndo(out var note);
-            Notice(note, !ok);
-        }
+        if (tab == QuickMode.None) return;
+        ImGui.BeginDisabled(design.Busy || pending != null || (tab == QuickMode.Design && item.Style == null));
+        if (ImGui.Button(Title(tab))) Import(tab, item);
         ImGui.EndDisabled();
-        ImGui.TextWrapped("只套用肖像。請在遊戲的編輯器內確認並儲存。");
+        ImGui.SameLine();
+        ImGui.BeginDisabled(!CanUndo(tab));
+        if (ImGui.Button("還原上一步")) Undo(tab);
+        ImGui.EndDisabled();
+        ImGui.TextWrapped(Description(tab));
     }
 
     private void DrawImage(float em)
