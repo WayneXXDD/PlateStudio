@@ -1,0 +1,28 @@
+[
+  {
+    "Name": "Plate Studio",
+    "Author": "WayneXXDD",
+    "InternalName": "PlateStudio",
+    "AssemblyVersion": "1.0.0.0",
+    "Description": "開啟冒險者名片後，用 /platebook 手動收藏肖像設定、名片版面與選用的縮圖。可在自己的肖像編輯器預覽並手動儲存。名片外層設計提供清單供對照。無需 HaselTweaks。",
+    "Punchline": "收藏冒險者名片的肖像與版面設計。",
+    "ApplicableVersion": "any",
+    "DalamudApiLevel": 15,
+    "LoadRequiredState": 0,
+    "LoadSync": false,
+    "CanUnloadAsync": false,
+    "LoadPriority": 0,
+    "Tags": [
+      "portrait",
+      "adventurer plate",
+      "名片",
+      "肖像"
+    ],
+    "IsTestingExclusive": false,
+    "Changelog": "首版，支援本機收藏、搜尋、封存與肖像預覽。已通過離線測試，遊戲內效果待確認。",
+    "LastUpdate": 1798197720,
+    "RepoUrl": "https://github.com/WayneXXDD/PlateStudio",
+    "DownloadLinkInstall": "https://raw.githubusercontent.com/WayneXXDD/PlateStudio/plugin-repo/plugins/PlateStudio/latest.zip",
+    "DownloadLinkUpdate": "https://raw.githubusercontent.com/WayneXXDD/PlateStudio/plugin-repo/plugins/PlateStudio/latest.zip"
+  }
+]
