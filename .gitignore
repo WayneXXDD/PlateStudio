@@ -1,0 +1,12 @@
+bin/
+obj/
+.dotnet/
+.vs/
+artifacts/
+Dist/
+Publish/
+*.zip
+*.user
+*.suo
+*.dll
+*.pdb

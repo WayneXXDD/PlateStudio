@@ -1,0 +1,351 @@
+using System.Numerics;
+using Dalamud.Bindings.ImGui;
+using Dalamud.Interface.Textures;
+using Dalamud.Interface.Windowing;
+using Dalamud.Plugin.Services;
+
+namespace PlateStudio;
+
+internal sealed class StudioWindow : Window, IDisposable
+{
+    private static readonly Vector4 Aqua = new(0.46f, 0.87f, 0.84f, 1);
+    private static readonly Vector4 Amber = new(1, 0.79f, 0.41f, 1);
+    private readonly CollectionStore store;
+    private readonly PortraitEditor editor;
+    private readonly Labels labels;
+    private readonly ITextureProvider textures;
+    private readonly ITextureReadbackProvider readback;
+    private readonly IPluginLog log;
+    private readonly CancellationTokenSource stopping = new();
+
+    private List<Entry> entries = [];
+    private readonly List<(Entry Item, string Caption)> visible = [];
+    private Entry? current;
+    private ISharedImmediateTexture? image;
+    private Task<Action>? pending;
+    private bool loaded;
+    private bool archived;
+    private bool saveImage = true;
+    private bool warning;
+    private string status = "打開想收藏的冒險者名片，等角色顯示後再按「擷取收藏」。";
+    private string search = "";
+    private string draft = "";
+    private string rename = "";
+    private string stamp = "";
+
+    public StudioWindow(CollectionStore store, PortraitEditor editor, IDataManager data, IPluginLog log,
+        ITextureProvider textures, ITextureReadbackProvider readback)
+        : base("Plate Studio   /   名片收藏###PlateStudio")
+    {
+        this.store = store;
+        this.editor = editor;
+        this.log = log;
+        this.textures = textures;
+        this.readback = readback;
+        labels = new Labels(data);
+        Size = new(745, 556);
+        SizeCondition = ImGuiCond.FirstUseEver;
+        SizeConstraints = new WindowSizeConstraints { MinimumSize = new(610, 405), MaximumSize = new(4000, 4000) };
+    }
+
+    public override void OnOpen()
+    {
+        if (!loaded && pending == null) Reload();
+    }
+
+    public void Dispose()
+    {
+        stopping.Cancel();
+        stopping.Dispose();
+        image = null;
+    }
+
+    private void Notice(string text, bool alert = false) => (status, warning) = (text, alert);
+
+    // The background side only handles managed snapshots. Apply its result on the next visible frame.
+    private void FinishWork()
+    {
+        if (pending is not { IsCompleted: true } task) return;
+        pending = null;
+        try
+        {
+            var finish = task.GetAwaiter().GetResult();
+            finish();
+        }
+        catch (Exception ex)
+        {
+            Notice("無法完成收藏操作。請檢查資料夾權限與剩餘空間，再重新讀取。", true);
+            log.Error(ex, "Plate Studio collection operation failed.");
+        }
+    }
+
+    private void Reload()
+    {
+        var selectedId = current?.Id;
+        pending = Task.Run<Action>(() =>
+        {
+            var (items, skipped) = store.ReadAll();
+            return () =>
+            {
+                entries = items;
+                loaded = true;
+                Filter(selectedId);
+                if (skipped != 0) Notice($"已略過 {skipped} 份無法讀取的收藏，原檔保留。", true);
+                else Notice("打開想收藏的冒險者名片，等角色顯示後再按「擷取收藏」。");
+            };
+        });
+    }
+
+    private void Capture()
+    {
+        if (!PlateCapture.TryCapture(out var portrait, out var style, out var reason))
+        {
+            Notice(reason, true);
+            return;
+        }
+        var item = Entry.New(draft, portrait, style);
+        if (!item.IsValid())
+        {
+            Notice("請使用不超過 96 字、沒有控制字元的名稱。", true);
+            return;
+        }
+        // Take the texture reference on this same UI frame, before the player can close the card.
+        var pixels = saveImage ? Thumbnail.CaptureAsync(readback, stopping.Token) : null;
+        pending = Task.Run<Action>(async () =>
+        {
+            store.Save(item, false);
+            var savedImage = false;
+            if (pixels != null && await pixels.ConfigureAwait(false) is { } png)
+            {
+                try
+                {
+                    store.SaveThumbnail(item.Id, png);
+                    savedImage = true;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+                {
+                    // The independent JSON has already been committed.
+                }
+            }
+            return () =>
+            {
+                entries.Insert(0, item);
+                draft = search = "";
+                archived = false;
+                Filter(item.Id);
+                var missing = pixels != null && !savedImage;
+                Notice(missing ? "已保存肖像與版面設定，這次未能保存縮圖。" : "已保存至本機收藏。", missing);
+            };
+        });
+    }
+
+    private void Update(Entry changed)
+    {
+        if (!changed.IsValid())
+        {
+            Notice("請輸入 1 至 96 字的收藏名稱。", true);
+            return;
+        }
+        pending = Task.Run<Action>(() =>
+        {
+            store.Save(changed, true);
+            return () =>
+            {
+                var index = entries.FindIndex(e => e.Id == changed.Id);
+                var moved = entries[index].Archived != changed.Archived;
+                entries[index] = changed;
+                if (!moved) search = "";
+                Filter(changed.Id);
+                Notice(!moved ? "名稱已更新。" : changed.Archived ? "已移至封存，可隨時取回。" : "已移回收藏。");
+            };
+        });
+    }
+
+    private void Filter(Guid? preferred)
+    {
+        visible.Clear();
+        foreach (var entry in entries)
+            if (entry.Archived == archived && entry.Title.Contains(search, StringComparison.OrdinalIgnoreCase))
+                visible.Add((entry, entry.Title.Replace("#", "＃", StringComparison.Ordinal)));
+        Select(visible.Find(v => v.Item.Id == preferred).Item ?? visible.FirstOrDefault().Item);
+    }
+
+    private void Select(Entry? item)
+    {
+        current = item;
+        rename = item?.Title ?? "";
+        stamp = item?.Created.ToLocalTime().ToString("yyyy/MM/dd  HH:mm:ss") ?? "";
+        labels.Select(item);
+        image = null;
+        if (item == null) return;
+        var path = store.ImagePath(item.Id);
+        if (File.Exists(path)) image = textures.GetFromFile(path);
+    }
+
+    public override void Draw()
+    {
+        FinishWork();
+        var em = ImGui.GetTextLineHeight();
+        ImGui.BeginDisabled(pending != null);
+        ImGui.SetNextItemWidth(Math.Clamp(ImGui.GetContentRegionAvail().X - 16 * em, 5 * em, 22 * em));
+        ImGui.InputTextWithHint("##name", "收藏名稱（留空用時間）", ref draft, 384);
+        ImGui.SameLine();
+        ImGui.Checkbox("存縮圖", ref saveImage);
+        ImGui.SameLine();
+        ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.07f, 0.38f, 0.39f, 1));
+        if (ImGui.Button("擷取收藏")) Capture();
+        ImGui.PopStyleColor();
+        ImGui.EndDisabled();
+        ImGui.PushTextWrapPos(0);
+        ImGui.TextColored(warning && pending == null ? Amber : Aqua, pending == null ? status : "處理本機收藏中…");
+        ImGui.PopTextWrapPos();
+        ImGui.Separator();
+        var width = Math.Min(16 * em, ImGui.GetContentRegionAvail().X * .36f);
+        if (ImGui.BeginChild("##left", new Vector2(width, 0), true)) DrawList();
+        ImGui.EndChild();
+        ImGui.SameLine();
+        if (ImGui.BeginChild("##right", Vector2.Zero, false)) DrawDetail(em);
+        ImGui.EndChild();
+    }
+
+    private void DrawList()
+    {
+        ImGui.BeginDisabled(pending != null);
+        if (ImGui.Checkbox("封存區", ref archived)) Filter(null);
+        ImGui.SameLine();
+        if (ImGui.SmallButton("重讀")) Reload();
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.InputTextWithHint("##search", "搜尋名稱", ref search, 384)) Filter(current?.Id);
+        ImGui.EndDisabled();
+        ImGui.Separator();
+        if (ImGui.BeginChild("##items", new Vector2(0, -ImGui.GetFrameHeightWithSpacing()), false))
+        {
+            if (visible.Count == 0) ImGui.TextDisabled(archived ? "沒有封存項目" : "沒有符合的收藏");
+            for (var i = 0; i < visible.Count; i++)
+            {
+                var (item, caption) = visible[i];
+                ImGui.PushID(i);
+                if (ImGui.Selectable(caption, current?.Id == item.Id)) Select(item);
+                if (ImGui.IsItemHovered())
+                {
+                    ImGui.BeginTooltip();
+                    ImGui.TextUnformatted(item.Title);
+                    ImGui.EndTooltip();
+                }
+                ImGui.PopID();
+            }
+        }
+        ImGui.EndChild();
+        if (ImGui.SmallButton("複製資料夾路徑"))
+        {
+            ImGui.SetClipboardText(store.DirectoryPath);
+            Notice("已複製收藏路徑。首次保存後就會建立這個資料夾。");
+        }
+    }
+
+    private void DrawDetail(float em)
+    {
+        if (current is not { } item)
+        {
+            ImGui.Spacing();
+            ImGui.TextColored(Aqua, "收藏與套用");
+            ImGui.TextWrapped("1. 在遊戲中查看冒險者名片，擷取喜歡的構圖。");
+            ImGui.TextWrapped("2. 在左邊選取收藏，開啟自己的肖像編輯器。");
+            ImGui.TextWrapped("3. 按「套用到預覽」，確認後再用遊戲的儲存鍵。");
+            ImGui.Spacing();
+            ImGui.TextDisabled("縮圖只保存在你的電腦，可取消勾選。");
+            return;
+        }
+        ImGui.PushTextWrapPos(0);
+        ImGui.TextUnformatted(item.Title);
+        ImGui.PopTextWrapPos();
+        ImGui.TextDisabled(stamp);
+        if (ImGui.BeginChild("##details", new Vector2(0, -ImGui.GetFrameHeightWithSpacing() - em * 2.4f), false))
+        {
+            if (ImGui.BeginTabBar("##tabs"))
+            {
+                if (ImGui.BeginTabItem("肖像"))
+                {
+                    DrawImage(em);
+                    DrawRows(labels.Portrait, em);
+                    ImGui.EndTabItem();
+                }
+                if (ImGui.BeginTabItem("名片版面"))
+                {
+                    DrawRows(labels.Plate, em);
+                    ImGui.Spacing();
+                    if (labels.Plate.Count > 0 && ImGui.SmallButton("複製版面清單"))
+                    {
+                        ImGui.SetClipboardText(string.Join(Environment.NewLine,
+                            labels.Plate.Select(v => $"{v.Label}　{v.Text}")));
+                        Notice("已複製名片版面清單。");
+                    }
+                    ImGui.TextWrapped("請在自己的名片設計中對照上方項目設定底版、邊框與裝飾。");
+                    ImGui.EndTabItem();
+                }
+                if (ImGui.BeginTabItem("管理"))
+                {
+                    ImGui.Spacing();
+                    ImGui.BeginDisabled(pending != null);
+                    ImGui.SetNextItemWidth(-1);
+                    ImGui.InputTextWithHint("##rename", "收藏名稱", ref rename, 384);
+                    if (ImGui.Button("重新命名")) Update(item with { Title = rename.Trim() });
+                    ImGui.SameLine();
+                    if (ImGui.Button(archived ? "移回收藏" : "移至封存")) Update(item with { Archived = !archived });
+                    ImGui.EndDisabled();
+                    ImGui.Spacing();
+                    if (ImGui.Button("複製設定 JSON"))
+                    {
+                        ImGui.SetClipboardText(CollectionStore.ToJson(item));
+                        Notice("已複製這份收藏的設定，不含縮圖。");
+                    }
+                    ImGui.EndTabItem();
+                }
+                ImGui.EndTabBar();
+            }
+        }
+        ImGui.EndChild();
+        ImGui.Separator();
+        if (ImGui.Button("套用到預覽"))
+        {
+            var ok = editor.TryApply(item.Portrait, out var note);
+            Notice(note, !ok);
+        }
+        ImGui.SameLine();
+        ImGui.BeginDisabled(!editor.CanUndo);
+        if (ImGui.Button("還原上一步"))
+        {
+            var ok = editor.TryUndo(out var note);
+            Notice(note, !ok);
+        }
+        ImGui.EndDisabled();
+        ImGui.TextWrapped("只套用肖像。請在遊戲的編輯器內確認並儲存。");
+    }
+
+    private void DrawImage(float em)
+    {
+        if (image == null) return;
+        if (!image.TryGetWrap(out var texture, out var error))
+        {
+            ImGui.TextDisabled(error == null ? "載入縮圖中…" : "縮圖無法顯示，設定仍可使用。");
+            return;
+        }
+        if (texture.Width <= 0 || texture.Height <= 0) return;
+        var scale = Math.Min(em * 10 / texture.Height, ImGui.GetContentRegionAvail().X / texture.Width);
+        var size = new Vector2(texture.Width, texture.Height) * scale;
+        ImGui.SetCursorPosX(ImGui.GetCursorPosX() + (ImGui.GetContentRegionAvail().X - size.X) * .5f);
+        ImGui.Image(texture.Handle, size);
+    }
+
+    private static void DrawRows(List<(string Label, string Text)> rows, float em)
+    {
+        foreach (var row in rows)
+        {
+            ImGui.TextColored(Aqua, row.Label);
+            ImGui.SameLine(5.2f * em);
+            ImGui.PushTextWrapPos(0);
+            ImGui.TextUnformatted(row.Text);
+            ImGui.PopTextWrapPos();
+        }
+    }
+}

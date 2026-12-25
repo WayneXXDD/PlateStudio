@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <Version>1.0.0.0</Version>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Deterministic>true</Deterministic>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+    <DebugSymbols Condition="'$(Configuration)' == 'Release'">false</DebugSymbols>
+    <DalamudDir Condition="'$(DalamudDir)' == ''">$(AppData)\XIVLauncher\addon\Hooks\15.0.4.3</DalamudDir>
+    <DalamudDir Condition="!Exists('$(DalamudDir)\Dalamud.dll')">$(AppData)\XIVLauncher\addon\Hooks\dev</DalamudDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Dalamud;Dalamud.Bindings.ImGui;Dalamud.Bindings.ImGuizmo;Dalamud.Bindings.ImPlot;FFXIVClientStructs;InteropGenerator.Runtime;Lumina;Lumina.Excel;Newtonsoft.Json;TerraFX.Interop.Windows;ImGuiScene">
+      <HintPath>$(DalamudDir)\%(Identity).dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <None Update="PlateStudio.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
