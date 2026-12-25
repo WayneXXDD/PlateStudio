@@ -31,11 +31,7 @@ if ($prior) {
     $old = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($previous.content)) | ConvertFrom-Json
     if ($old.InternalName -cne $id -or $version -lt [version]$old.AssemblyVersion) { throw 'Identity mismatch or downgrade.' }
     if ($version -eq [version]$old.AssemblyVersion) {
-        # Only allow the initial CI build to be replaced by the verified original feed binary.
-        $restoreOriginal = $version -eq [version]'1.0.0.0' -and
-            $old.DllSha256 -ceq 'D930FEFF8BD72981AC5DE0775E7345E91D1B15618FACB92EDBC3C70F666FBBCB' -and
-            $report.DllSha256 -ceq 'B193D9101E9FC7D6B63EE41AF23BBE7301B8E9DD04746B18359BA8442EDEDB69'
-        if (!$restoreOriginal -and $report.DllSha256 -cne $old.DllSha256) { throw 'Binary changed. Bump the project and manifest version.' }
+        if ($report.DllSha256 -cne $old.DllSha256) { throw 'Binary changed. Bump the project and manifest version.' }
         if ($report.ZipSha256 -ceq $old.ZipSha256) { Write-Output "Already published $id $version."; return }
     }
     $parents += $prior
