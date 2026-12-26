@@ -7,7 +7,7 @@ using FFXIVClientStructs.FFXIV.Client.UI.Misc;
 
 namespace PlateStudio;
 
-internal static class Program
+internal static partial class Program
 {
     private static int checks;
     private static void Require(bool valid, string description)
@@ -146,6 +146,7 @@ internal static class Program
         File.WriteAllText(path, encoded);
         Require(!Directory.EnumerateFiles(root,"*.tmp").Any(), "atomic write cleanup");
         Require(store.ReadAll().Items.Count == 144, "directory complete");
+        TestTrash(Path.Combine(root, "RecycleChecks"), first, png);
     }
 
     private static void TestItemActions(CollectionStore store, Entry first, byte[] png)
@@ -196,9 +197,14 @@ internal static class Program
         var count = Directory.EnumerateFiles(library).Count();
         Throws<InvalidDataException>(() => store.Duplicate(plain), "corrupted thumbnail");
         Require(Directory.EnumerateFiles(library).Count() == count, "no partial duplicate");
-        var renamed = plain with { Title = "edited" };
-        store.Save(renamed, true);
+        var renamed = store.Rename(plain, "edited");
+        Throws<InvalidDataException>(() => store.Rename(plain, "stale"), "rename checks the old snapshot");
         Throws<InvalidDataException>(() => store.Delete(plain), "do not delete an externally changed entry");
+        Throws<InvalidDataException>(() => store.Delete(renamed), "refuse to strand a damaged image in the bin");
+        Require(store.ReadAll().Items.Any(e => e.Id == plain.Id && e.Title == "edited") &&
+            File.ReadAllBytes(store.ImagePath(plain.Id)).SequenceEqual(new byte[] { 1, 2, 3 }),
+            "stale title and bad thumbnail keep the original pair in Library");
+        File.WriteAllBytes(store.ImagePath(plain.Id), png);
         store.Delete(renamed);
         Require(File.ReadAllBytes(path).SequenceEqual(before) &&
             File.ReadAllBytes(store.ImagePath(first.Id)).SequenceEqual(png), "unrelated files unchanged");

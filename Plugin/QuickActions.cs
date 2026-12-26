@@ -144,7 +144,7 @@ internal sealed partial class StudioWindow
             else
             {
                 filter = "";
-                if (!loaded) Reload();
+                if (!loaded) Reload(includeTrash: false);
                 pickerOpen = true;
                 ImGui.OpenPopup("##library");
             }
@@ -173,7 +173,7 @@ internal sealed partial class StudioWindow
         choices.Clear();
         foreach (var item in entries)
         {
-            if (item.Archived || (attachment.Mode == QuickMode.Design && item.Style == null)) continue;
+            if (attachment.Mode == QuickMode.Design && item.Style == null) continue;
             choices.Add(new Choice(item));
         }
         choicesReady = true;
