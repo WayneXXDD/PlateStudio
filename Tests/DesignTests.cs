@@ -110,8 +110,44 @@ internal static class DesignTests
         throw new InvalidOperationException("did not finish");
     }
 
+    private static void CheckPreviews()
+    {
+        static int Icon(int slot, ushort id) => 1000 * (slot + 1) + id;
+        int[] order = [3, 0, 4, PlatePreview.Portrait, 6, 5, 1, 2, 7];
+        for (var mask = 0; mask < 256; mask++)
+        {
+            ushort[] slots = [3, 0, 0, 0, 0, 0, 0, 0, (ushort)(mask >> 7)];
+            for (var i = 1; i < 8; i++)
+                if ((mask & (1 << (i - 1))) != 0) slots[i] = (ushort)(i + 2);
+            var saved = slots.ToArray();
+            var plate = PlatePreview.Create(slots, Icon, true) ?? throw new Exception("preview missing");
+            var left = slots[8] == 1;
+            Check(plate.PortraitLeft == left && !plate.Incomplete && plate.DarkInk, "orientation and ink");
+            Check(plate.Layers.Select(l => l.Slot).SequenceEqual(order.Where(s => s < 0 || slots[s] > 0)), "layer order");
+            foreach (var l in plate.Layers)
+            {
+                if (l.Slot < 0)
+                    Check(l.Icon == 0 && l.Origin == new Vector2(left ? 32 : 452,0) && l.Size == new Vector2(256,420), "portrait");
+                else Check(l.Icon == Icon(l.Slot,slots[l.Slot]), "sheet mapping");
+                if (l.Slot == 5) Check(l.Origin.X == (left ? -60 : 360), "portrait frame alignment");
+                if (l.Slot == 7) Check(l.Origin.X == (left ? -96 : 580), "accent alignment");
+                var canvas = new Vector2(plate.Width,plate.Width / PlatePreview.Aspect);
+                var first = l.Origin + canvas / 2 - new Vector2(370,210);
+                Check(first.X >= 0 && first.Y >= 0 && first.X + l.Size.X <= canvas.X &&
+                    first.Y + l.Size.Y <= canvas.Y,"uncropped layer");
+            }
+            Check(slots.SequenceEqual(saved), "preview does not alter saved fields");
+        }
+        ushort[] full = [151,86,16,466,1,467,679,257,0];
+        Check(PlatePreview.Create(full, (_, _) => 0, false) == null, "missing base");
+        var partial = PlatePreview.Create(full,(s,i) => s is 2 or 4 ? 0 : Icon(s,i),false);
+        Check(partial is { Incomplete:true } && partial.Layers.All(l => l.Slot is not (2 or 4)), "missing optional layer");
+        Check(PlatePreview.Create([],Icon,false) == null && PlatePreview.Create(new ushort[9],Icon,false) == null, "invalid design");
+    }
+
     public static void Run()
     {
+        CheckPreviews();
         CheckDesignWindow();
         var style = new PlateStyle(133, 92, 0, [5, 172, 706, 353], true);
         var unavailable = new Client { Closed = true };
@@ -174,12 +210,20 @@ internal static class DesignTests
             if (mode == "hide") Check(editor.CanUndo, "dialog preserves undo");
             Check(editor.Advance(700, out _) == null, "one-shot completion");
         }
-        Check(Attachment.OtherPlayer(1, 2, false, 0) && !Attachment.OtherPlayer(1, 1, false, 0)
-            && !Attachment.OtherPlayer(1, 2, true, 0) && !Attachment.OtherPlayer(1, 2, false, 1)
-            && !Attachment.OtherPlayer(0, 2, false, 0) && !Attachment.OtherPlayer(1, 0, false, 0), "foreign card only");
+        Check(Attachment.CaptureOwner(1, 2, false) == 2 && Attachment.CaptureOwner(1, 2, true) == 0,
+            "other player and inconsistent flags");
+        Check(Attachment.CaptureOwner(1, 1, true) == 1 && Attachment.CaptureOwner(1, 1, false) == 1 &&
+            Attachment.CaptureOwner(1, 0, true) == 1, "own card with and without content ID");
+        Check(Attachment.CaptureOwner(1, 0, false) == 0 && Attachment.CaptureOwner(0, 1, true) == 0 &&
+            Attachment.CaptureOwner(0, 0, true) == 0, "unidentified card");
         var example = new Attachment(QuickMode.Capture, 3, 5, new(287,195), new(1110,630));
         Check(example.TryPosition(new(1570,876), new(112,34), 8, out var p) && p == new Vector2(1405,195), "right above corner");
         Check(!example.SameWindow(example with { Owner = 7 }), "distinct card");
+        var own = example with { Position = new(310, 150), Size = new(1184,672), MenuBounds = new(1497,153,1808,407) };
+        Check(own.TryPosition(new(2061,896),new(112,34),8,out var above) && above == new Vector2(1382,108),
+            "personal plate menu does not obstruct shortcut");
+        Check(own.SameWindow(own with { MenuBounds = null }), "menu closing does not change owner");
+        Check(!own.SameWindow(own with { Mode = QuickMode.Design }), "switch to editor cancels capture click");
         var design = new Attachment(QuickMode.Design, 3, 5, new(1295,106), new(610,894));
         Check(design.TryPosition(new(2368,1196), new(112,34), 8, out var editButton) &&
               editButton == new Vector2(1913,106), "Edit Plate shortcut outside right edge");

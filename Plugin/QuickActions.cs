@@ -19,6 +19,7 @@ internal sealed partial class StudioWindow
         public readonly Entry Item = entry;
         public string? Summary;
         public ISharedImmediateTexture? Photo;
+        public PlatePreview? Plate;
     }
     private readonly List<Choice> choices = [];
     private bool choicesReady;
@@ -149,7 +150,8 @@ internal sealed partial class StudioWindow
             }
         }
         if (capture || !pickerOpen) return;
-        ImGui.SetNextWindowSizeConstraints(new Vector2(17 * em, 0), new Vector2(21 * em, 24 * em));
+        var extra = mode == QuickMode.Design ? 5 : 0;
+        ImGui.SetNextWindowSizeConstraints(new Vector2((17 + extra) * em, 0), new Vector2((21 + extra) * em, 24 * em));
         if (!ImGui.BeginPopup("##library"))
         {
             ClearChoices();
@@ -199,7 +201,9 @@ internal sealed partial class StudioWindow
         ImGui.InputTextWithHint("##quickSearch", "搜尋收藏", ref filter, 384);
         ImGui.Separator();
         var matches = 0;
-        var height = 2.7f * em;
+        var isPlate = mode == QuickMode.Design;
+        var height = (isPlate ? 3.8f : 2.7f) * em;
+        var thumbWidth = isPlate ? height * PlatePreview.Aspect : 2.2f * em;
         for (var i = 0; i < choices.Count; i++)
         {
             var choice = choices[i];
@@ -215,18 +219,30 @@ internal sealed partial class StudioWindow
             {
                 if (choice.Summary == null)
                 {
-                    var path = store.ImagePath(item.Id);
-                    if (File.Exists(path)) choice.Photo = textures.GetFromFile(path);
+                    if (isPlate)
+                    {
+                        if (item.Style != null) choice.Plate = labels.Preview(item.Style);
+                    }
+                    else
+                    {
+                        var path = store.ImagePath(item.Id);
+                        if (File.Exists(path)) choice.Photo = textures.GetFromFile(path);
+                    }
                     choice.Summary = labels.Summary(item, mode);
                 }
                 var draw = ImGui.GetWindowDrawList();
                 draw.PushClipRect(pos, pos + new Vector2(width, height), true);
-                if (choice.Photo != null && choice.Photo.TryGetWrap(out var wrap, out _) && wrap.Height > 0)
+                if (isPlate)
                 {
-                    var factor = Math.Min(height / wrap.Height, 2.2f * em / Math.Max(wrap.Width, 1));
+                    if (choice.Plate == null || PaintDesign(choice.Plate, pos, thumbWidth, null) == PreviewState.Missing)
+                        draw.AddText(pos + new Vector2(.6f * em, (height - em) / 2), ImGui.GetColorU32(ImGuiCol.TextDisabled), "無預覽");
+                }
+                else if (choice.Photo != null && choice.Photo.TryGetWrap(out var wrap, out _) && wrap.Height > 0)
+                {
+                    var factor = Math.Min(height / wrap.Height, thumbWidth / Math.Max(wrap.Width, 1));
                     draw.AddImage(wrap.Handle, pos, pos + new Vector2(wrap.Width * factor, wrap.Height * factor));
                 }
-                var origin = pos + new Vector2(2.55f, .2f) * em;
+                var origin = pos + new Vector2(thumbWidth + .35f * em, (height - 2.3f * em) * .5f);
                 draw.AddText(origin, ImGui.GetColorU32(ImGuiCol.Text), item.Title);
                 draw.AddText(origin + new Vector2(0, 1.2f * em), ImGui.GetColorU32(ImGuiCol.TextDisabled), choice.Summary);
                 draw.PopClipRect();
@@ -234,8 +250,15 @@ internal sealed partial class StudioWindow
             if (hovered)
             {
                 ImGui.BeginTooltip();
+                if (isPlate)
+                {
+                    var previewWidth = Math.Min(22 * em, ImGui.GetMainViewport().Size.X * .85f);
+                    ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + previewWidth);
+                    DrawDesignPreview(choice.Plate, em, tooltipWidth: previewWidth);
+                }
                 ImGui.TextUnformatted(item.Title);
                 if (choice.Summary != null) ImGui.TextUnformatted(choice.Summary);
+                if (isPlate) ImGui.PopTextWrapPos();
                 ImGui.EndTooltip();
             }
             ImGui.PopID();

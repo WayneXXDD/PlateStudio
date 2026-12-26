@@ -33,11 +33,24 @@ internal sealed unsafe class PlateGame(IGameGui gui, IPlayerState player, IDataM
         var card = active ? agent->Data : null;
         var design = FindDesign(card);
         if (design != null) return Place(QuickMode.Design, design, player.ContentId);
-        if (card == null) return default;
-        if (!Attachment.OtherPlayer(player.ContentId, card->ContentId, card->CanEdit, card->EditAddonId)
-            || card->IsNotCreated || !agent->IsAddonShown()) return default;
+        if (card == null || card->IsNotCreated || !agent->IsAddonShown()) return default;
+        var owner = Attachment.CaptureOwner(player.ContentId, card->ContentId, card->CanEdit);
+        if (owner == 0) return default;
         var view = VisibleById(agent->GetAddonId());
-        return view != null ? Place(QuickMode.Capture, view, card->ContentId) : default;
+        if (view == null) return default;
+        var capture = Place(QuickMode.Capture, view, owner);
+        if (owner != player.ContentId) return card->EditAddonId == 0 ? capture : default;
+        if (VisibleById(card->SelectOkAddonId) != null || VisibleById(card->PermissionSettingAddonId) != null ||
+            VisibleById(card->InputSearchCommentAddonId) != null) return default;
+
+        // The local plate can be visible alongside its ordinary edit menu. A stale ID
+        // does not block the shortcut. The actual editors above keep their import actions.
+        var menu = VisibleById(card->EditAddonId);
+        if (menu == null || menu == view) return capture;
+        if (!menu->Name.StartsWith("CharaCardEditMenu\0"u8) && !menu->Name.StartsWith("CharacterCardEditMenu\0"u8))
+            return default;
+        return capture with { MenuBounds = new(menu->X, menu->Y, menu->X + menu->RootNode->Width * menu->Scale,
+            menu->Y + menu->RootNode->Height * menu->Scale) };
     }
 
     private static Attachment Place(QuickMode mode, AtkUnitBase* ui, ulong owner) =>

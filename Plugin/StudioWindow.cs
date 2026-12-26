@@ -387,7 +387,7 @@ internal sealed partial class StudioWindow : Window, IDisposable
         {
             ImGui.Spacing();
             ImGui.TextColored(Aqua, "收藏與套用");
-            ImGui.TextWrapped("1. 在遊戲中查看冒險者名片，擷取喜歡的構圖。");
+            ImGui.TextWrapped("1. 打開自己或別人的冒險者名片，擷取喜歡的構圖。");
             ImGui.TextWrapped("2. 開啟自己的 Edit Portrait 或 Edit Plate，按旁邊的匯入按鈕。");
             ImGui.TextWrapped("3. 肖像與版面分開預覽，確認後再用遊戲的儲存鍵。");
             ImGui.Spacing();
@@ -413,6 +413,7 @@ internal sealed partial class StudioWindow : Window, IDisposable
                 if (ImGui.BeginTabItem("名片版面"))
                 {
                     tab = QuickMode.Design;
+                    if (item.Style != null) DrawDesignPreview(labels.SelectedDesign, em, image);
                     DrawRows(labels.Plate, em);
                     ImGui.Spacing();
                     if (labels.Plate.Count > 0 && ImGui.SmallButton("複製版面清單"))
