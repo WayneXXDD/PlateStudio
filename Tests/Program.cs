@@ -31,6 +31,7 @@ internal static partial class Program
         };
         TestRelease(Path.GetFullPath(args[1]));
         DesignTests.Run();
+        TestPortraitDetails();
         var temp = Path.GetFullPath(Path.GetTempPath());
         var root = Path.Combine(temp, "PlateStudio-" + Guid.NewGuid().ToString("N"));
         try { TestCollection(Path.Combine(root, "Library")); }
@@ -40,6 +41,36 @@ internal static partial class Program
                 Directory.Delete(root, true);
         }
         Console.WriteLine($"PASS {checks} checks, including 144 full data round trips.");
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void TestPortraitDetails()
+    {
+        var data = new ExportedPortraitData
+        {
+            CameraPosition = new() { X = (Half)(-1.25), Y = (Half)2, Z = (Half)0.125, W = (Half)1 },
+            CameraTarget = new() { X = (Half)3, Y = (Half)(-4), Z = (Half)5, W = (Half)0 },
+            CameraZoom = 201, ImageRotation = -17, AnimationProgress = 13.95f,
+            HeadDirection = new() { X = (Half).625, Y = (Half)(-.25) },
+            EyeDirection = new() { X = (Half)(-.125), Y = (Half).5 },
+            DirectionalLightingColorRed = 17, DirectionalLightingColorGreen = 49, DirectionalLightingColorBlue = 137,
+            DirectionalLightingBrightness = 251, DirectionalLightingHorizontalAngle = -59, DirectionalLightingVerticalAngle = 106,
+            AmbientLightingColorRed = 239, AmbientLightingColorGreen = 52, AmbientLightingColorBlue = 0, AmbientLightingBrightness = 7
+        };
+        var sections = PortraitSection.Describe(new(data, 12, 34), "bg", "frame", "accent", "pose", "face");
+        var rows = sections.SelectMany(s => s.Rows).ToDictionary(r => r.Label);
+        Require(sections.Length == 4 && rows.Count == 17, "complete portrait sections");
+        Require(rows["背景"].Text == "bg" && rows["相框"].Text == "frame" && rows["裝飾"].Text == "accent", "design labels");
+        Require(rows["動作"].Text == "pose" && rows["表情"].Text == "face" && rows["動畫進度"].Text == "13.95", "action labels");
+        Require(rows["直射光"].Text == "RGB (17, 49, 137)" && rows["直射光"].Swatch == 0xff893111u, "directional RGB");
+        Require(rows["環境光"].Text == "RGB (239, 52, 0)" && rows["環境光"].Swatch == 0xff0034efu, "ambient RGB");
+        Require(rows["直射角度"].Text == "水平 -59°    垂直 106°", "directional angle order and signs");
+        Require(rows["直射亮度"].Text == "251" && rows["環境亮度"].Text == "7", "light intensities");
+        Require(rows["縮放"].Text == "201" && rows["旋轉"].Text == "-17°", "camera controls");
+        Require(rows["鏡頭位置"].Text == "X -1.25    Y 2\nZ 0.125    W 1" && rows["注視點"].Text == "X 3    Y -4\nZ 5    W 0", "camera vectors");
+        Require(rows["頭部方向"].Text == "X 0.625    Y -0.25" && rows["視線方向"].Text == "X -0.125    Y 0.5", "look vectors");
+        var text = PortraitSection.CopyText(sections);
+        Require(rows.Values.All(row => text.Contains(row.Label + "　" + row.Text.Replace('\n', ' '))), "all fields copied");
     }
 
     private static void TestRelease(string dir)

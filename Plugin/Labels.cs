@@ -6,7 +6,7 @@ namespace PlateStudio;
 // Resolve row labels once per selection. IDs remain usable when the client lacks a localized name.
 internal sealed class Labels(IDataManager data)
 {
-    public List<(string Label, string Text)> Portrait { get; } = [];
+    public PortraitSection[] Portrait { get; private set; } = [];
     public List<(string Label, string Text)> Plate { get; } = [];
     public PlatePreview? SelectedDesign { get; private set; }
     public uint PortraitFrame { get; private set; }
@@ -64,20 +64,19 @@ internal sealed class Labels(IDataManager data)
 
     public void Select(Entry? entry)
     {
-        Portrait.Clear();
+        Portrait = [];
         Plate.Clear();
         SelectedDesign = null;
         PortraitFrame = PortraitAccent = 0;
         if (entry == null) return;
         var look = entry.Portrait;
         var p = look.Data;
-        Portrait.Add(("動作", Row(p.BannerTimeline, () => data.GetExcelSheet<BannerTimeline>().GetRowOrDefault(p.BannerTimeline)?.Name.ExtractText())));
-        Portrait.Add(("表情", Row(p.Expression, () => data.GetExcelSheet<BannerFacial>().GetRowOrDefault(p.Expression)?.Emote.ValueNullable?.Name.ExtractText())));
-        Portrait.Add(("背景", Row(p.BannerBg, () => data.GetExcelSheet<BannerBg>().GetRowOrDefault(p.BannerBg)?.Name.ExtractText())));
-        Portrait.Add(("相框", Row(look.Frame, () => data.GetExcelSheet<BannerFrame>().GetRowOrDefault(look.Frame)?.Name.ExtractText())));
-        Portrait.Add(("裝飾", Row(look.Decoration, () => data.GetExcelSheet<BannerDecoration>().GetRowOrDefault(look.Decoration)?.Name.ExtractText())));
-        Portrait.Add(("鏡頭", $"縮放 {p.CameraZoom}    旋轉 {p.ImageRotation}°"));
-        Portrait.Add(("照明", $"直射 {p.DirectionalLightingBrightness}    環境 {p.AmbientLightingBrightness}"));
+        Portrait = PortraitSection.Describe(look,
+            background: Row(p.BannerBg, () => data.GetExcelSheet<BannerBg>().GetRowOrDefault(p.BannerBg)?.Name.ExtractText()),
+            frame: Row(look.Frame, () => data.GetExcelSheet<BannerFrame>().GetRowOrDefault(look.Frame)?.Name.ExtractText()),
+            accent: Row(look.Decoration, () => data.GetExcelSheet<BannerDecoration>().GetRowOrDefault(look.Decoration)?.Name.ExtractText()),
+            action: Row(p.BannerTimeline, () => data.GetExcelSheet<BannerTimeline>().GetRowOrDefault(p.BannerTimeline)?.Name.ExtractText()),
+            expression: Row(p.Expression, () => data.GetExcelSheet<BannerFacial>().GetRowOrDefault(p.Expression)?.Emote.ValueNullable?.Name.ExtractText()));
         if (entry.Style is not { } card) return;
         try { SelectPlate(card, look); }
         catch (Exception ex) when (MissingSheet(ex))

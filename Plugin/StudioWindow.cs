@@ -288,8 +288,8 @@ internal sealed partial class StudioWindow : Window, IDisposable
                 if (ImGui.BeginTabItem("肖像"))
                 {
                     tab = QuickMode.Portrait;
-                    DrawImage(em);
-                    DrawRows(labels.Portrait, em);
+                    if (ImGui.BeginChild("##portraitDetails", Vector2.Zero, false)) DrawPortrait(em);
+                    ImGui.EndChild();
                     ImGui.EndTabItem();
                 }
                 if (ImGui.BeginTabItem("名片版面"))
@@ -340,6 +340,67 @@ internal sealed partial class StudioWindow : Window, IDisposable
         if (ImGui.Button("還原上一步")) Undo(tab);
         ImGui.EndDisabled();
         ImGui.TextWrapped(Description(tab));
+    }
+
+    private void DrawPortrait(float em)
+    {
+        var sections = labels.Portrait;
+        if (sections.Length == 0) return;
+        var beside = image != null && ImGui.GetContentRegionAvail().X >= 23 * em &&
+            ImGui.BeginTable("##portraitHeader", 2, ImGuiTableFlags.NoPadOuterX);
+        if (beside)
+        {
+            ImGui.TableSetupColumn("縮圖", ImGuiTableColumnFlags.WidthFixed, 6.5f * em);
+            ImGui.TableSetupColumn("外觀", ImGuiTableColumnFlags.WidthStretch);
+            ImGui.TableNextRow();
+            ImGui.TableSetColumnIndex(0);
+        }
+        DrawImage(em);
+        if (beside) ImGui.TableSetColumnIndex(1);
+        DrawPortraitSection(sections[0], em);
+        ImGui.Spacing();
+        if (ImGui.SmallButton("複製肖像清單"))
+        {
+            ImGui.SetClipboardText(PortraitSection.CopyText(sections));
+            Notice("已複製肖像參數清單。");
+        }
+        if (beside) ImGui.EndTable();
+        for (var i = 1; i < sections.Length; i++)
+        {
+            ImGui.Spacing();
+            DrawPortraitSection(sections[i], em);
+        }
+    }
+
+    private static void DrawPortraitSection(PortraitSection section, float em)
+    {
+        ImGui.TextColored(Amber, section.Title);
+        ImGui.Separator();
+        var compact = ImGui.GetContentRegionAvail().X < 14 * em;
+        var valueX = ImGui.GetCursorPosX() + 5.2f * em;
+        foreach (var row in section.Rows)
+        {
+            ImGui.TextColored(Aqua, row.Label);
+            if (!compact)
+            {
+                ImGui.SameLine();
+                ImGui.SetCursorPosX(valueX);
+            }
+            if (row.Swatch is { } color)
+            {
+                var start = ImGui.GetCursorScreenPos();
+                var draw = ImGui.GetWindowDrawList();
+                draw.AddRectFilled(start, start + new Vector2(em), 0x99ffffff, em * .18f);
+                draw.AddRectFilled(start + Vector2.One, start + new Vector2(em - 1), color, em * .13f);
+                ImGui.Dummy(new Vector2(em));
+                ImGui.SameLine();
+            }
+            ImGui.BeginGroup();
+            ImGui.PushTextWrapPos(0);
+            ImGui.TextUnformatted(row.Text);
+            ImGui.PopTextWrapPos();
+            ImGui.EndGroup();
+        }
     }
 
     private void DrawImage(float em)
